@@ -10,7 +10,7 @@ All tunable parameters live here.
 # =====================================================================
 # MAC address of the device. Leave empty ("") to let BrainFlow scan and
 # auto-connect to the first Muse it finds. Providing it speeds up connection.
-MUSE_MAC_ADDRESS = "00:55:DA:B9:FB:2C"
+MUSE_MAC_ADDRESS = ""
 
 # Optional device name (e.g. "MuseS-FB2C"). Used only if MAC is empty.
 MUSE_SERIAL_NUMBER = ""

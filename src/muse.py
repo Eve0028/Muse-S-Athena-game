@@ -18,6 +18,7 @@ from brainflow.board_shim import (
     BoardIds,
     BrainFlowError,
 )
+from brainflow.data_filter import DataFilter, FilterTypes, DetrendOperations
 
 
 class MuseStream:
@@ -65,7 +66,8 @@ class MuseStream:
         :return: True on success, False otherwise.
         """
         if enable_logger:
-            BoardShim.enable_dev_board_logger()
+            # INFO level: shows discovery/connection, not the noisy TRACE stream.
+            BoardShim.enable_board_logger()
         else:
             BoardShim.disable_board_logger()
 
@@ -132,33 +134,50 @@ class MuseStream:
         """
         Estimate a crude 0..100 signal-quality score per EEG channel.
 
-        Heuristic: channels that are flat (dead contact) or railed/extremely
-        noisy (poor contact, motion) score low; physiological-amplitude signals
-        score high.
+        The raw Muse signal carries a large DC offset and drift, so each channel
+        is first detrended and band-pass filtered (1-40 Hz). The standard
+        deviation of the cleaned signal is then mapped to a score: flat channels
+        (no contact) and very large amplitudes (poor contact / motion) score low,
+        physiological amplitudes score high.
 
         :param window: Optional pre-fetched EEG window [channels, samples].
         :return: List of integer quality scores, one per EEG channel.
         """
         if window is None:
             window = self.get_eeg_window(1.0)
-        if window is None or window.shape[1] < 10:
+        if window is None or window.shape[1] < 32:
             return [0] * len(self.eeg_channels)
 
         quality: List[int] = []
         for ch in range(window.shape[0]):
-            std = float(np.std(window[ch]))
-            # Dead / disconnected contact.
-            if std < 1.0:
-                quality.append(0)
-                continue
-            # Railed or heavily artefacted (very large amplitude).
-            if std > 500.0:
-                quality.append(20)
-                continue
-            # Map a plausible EEG std (roughly 3..80 uV) to 40..100.
-            score = int(np.clip(40.0 + (std - 3.0) / (80.0 - 3.0) * 60.0, 40, 100))
-            quality.append(score)
+            signal = np.ascontiguousarray(window[ch], dtype=np.float64)
+            try:
+                DataFilter.detrend(signal, DetrendOperations.LINEAR.value)
+                DataFilter.perform_bandpass(
+                    signal, self.sample_rate, 1.0, 40.0, 2,
+                    FilterTypes.BUTTERWORTH.value, 0,
+                )
+            except BrainFlowError:
+                pass
+            std = float(np.std(signal))
+            quality.append(self._std_to_quality(std))
         return quality
+
+    @staticmethod
+    def _std_to_quality(std: float) -> int:
+        """
+        Map a filtered-signal standard deviation (uV) to a 0..100 score.
+
+        :param std: Standard deviation of the cleaned EEG in microvolts.
+        :return: Quality score in 0..100.
+        """
+        if std < 1.5:
+            return 0                      # flat -> no skin contact
+        if std <= 60.0:
+            return 100                    # healthy physiological range
+        if std <= 150.0:
+            return int(100 - (std - 60.0) / 90.0 * 60.0)  # 100 -> 40
+        return 20                         # very large -> poor contact / motion
 
     def get_overall_quality(self, window: Optional[np.ndarray] = None) -> int:
         """
