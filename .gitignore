@@ -44,6 +44,8 @@ screenshots/*.png
 screenshots/*.jpg
 !screenshots/.gitkeep
 data/*.txt
+data/*.json
+data/*.csv
 !data/.gitkeep
 *.log
 

@@ -54,7 +54,9 @@ def _run_with_muse(skip_calibration: bool) -> int:
     controller = FocusController(stream, engine)
 
     try:
-        NeuroRunGame(controller, skip_calibration=skip_calibration).run()
+        NeuroRunGame(
+            controller, skip_calibration=skip_calibration, persistence=True
+        ).run()
     finally:
         controller.close()
         print("Disconnected.")
@@ -71,7 +73,9 @@ def _run_sim() -> int:
     from src.focus_controller import SimFocusController
 
     print("[SIM] Running with simulated focus (no EEG).")
-    NeuroRunGame(SimFocusController(), skip_calibration=True).run()
+    NeuroRunGame(
+        SimFocusController(), skip_calibration=True, persistence=False
+    ).run()
     return 0
 
 

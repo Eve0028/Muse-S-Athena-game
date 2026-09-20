@@ -16,13 +16,16 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import List
+from datetime import datetime
+from typing import Dict, List, Optional, Tuple
 
 import pygame
 
 import config
+from src import storage
 
 # Game states.
+_STATE_NICK = "nick"
 _STATE_CALIB_READY = "calib_ready"
 _STATE_CALIB_REST = "calib_rest"
 _STATE_CALIB_FOCUS = "calib_focus"
@@ -31,6 +34,7 @@ _STATE_RACING = "racing"
 _STATE_FINISHED = "finished"
 
 _CALIB_READY_SECONDS = 5.0
+_MAX_NICK_LEN = 16
 
 
 @dataclass
@@ -66,10 +70,17 @@ class NeuroRunGame:
 
     :param controller: Focus source (real or simulated).
     :param skip_calibration: If True, jump straight to the race.
+    :param persistence: If True, ask for a nickname and save calibration/races.
     """
 
-    def __init__(self, controller, skip_calibration: bool = False) -> None:
+    def __init__(
+        self,
+        controller,
+        skip_calibration: bool = False,
+        persistence: bool = True,
+    ) -> None:
         self.controller = controller
+        self._persistence = persistence
 
         pygame.init()
         flags = pygame.FULLSCREEN if config.FULLSCREEN else 0
@@ -84,16 +95,20 @@ class NeuroRunGame:
         self._bg = self._render_background()
         self.running = True
 
-        # Start in calibration unless we can skip it.
-        if skip_calibration or controller.is_calibrated:
+        self._nick = "" if persistence else "SIM"
+        self._anchors: Tuple[Optional[float], Optional[float]] = (None, None)
+
+        # Choose the initial state.
+        if not persistence or skip_calibration or controller.is_calibrated:
             self.state = _STATE_READY
         else:
-            self.state = _STATE_CALIB_READY
+            self.state = _STATE_NICK
         self._phase_start = pygame.time.get_ticks() / 1000.0
         self._calib_rest: List[float] = []
         self._calib_focus: List[float] = []
 
         self.winner = ""
+        self._last_stats: Dict[str, float] = {}
 
         h = config.WINDOW_HEIGHT
         self.player = Runner("YOU", config.COLOR_PLAYER, lane_y=int(h * 0.55))
@@ -102,6 +117,14 @@ class NeuroRunGame:
         # Sustained-focus boost tracking.
         self._boost_timer = 0.0
         self._boost_active = False
+
+        # Race statistics (accumulated while racing).
+        self._race_start = 0.0
+        self._focus_sum = 0.0
+        self._focus_count = 0
+        self._focus_min = 1.0
+        self._focus_max = 0.0
+        self._boost_time = 0.0
 
         # On-screen scaling: pixels per metre for the runner gap.
         self._px_per_m = 5.0
@@ -157,9 +180,14 @@ class NeuroRunGame:
         elif self.state == _STATE_CALIB_FOCUS:
             self._calib_focus.append(self.controller.last_raw)
             if elapsed >= config.CALIBRATION_FOCUS_SECONDS:
-                self.controller.apply_calibration(
+                low, high = self.controller.apply_calibration(
                     self._calib_rest, self._calib_focus
                 )
+                self._anchors = (low, high)
+                if self._persistence:
+                    storage.save_calibration(
+                        self._nick, low, high, config.FOCUS_METHOD
+                    )
                 self._enter_state(_STATE_READY)
 
     def _enter_state(self, state: str) -> None:
@@ -185,6 +213,15 @@ class NeuroRunGame:
         self._boost_timer = 0.0
         self._boost_active = False
         self.winner = ""
+
+        # Reset per-race statistics.
+        self._race_start = self._now()
+        self._focus_sum = 0.0
+        self._focus_count = 0
+        self._focus_min = 1.0
+        self._focus_max = 0.0
+        self._boost_time = 0.0
+
         self.state = _STATE_RACING
 
     def _update_player(self, focus: float, dt: float) -> None:
@@ -208,6 +245,14 @@ class NeuroRunGame:
             config.BOOST_MULTIPLIER if self._boost_active else 1.0
         )
         self.player.advance(dt)
+
+        # Accumulate race statistics.
+        self._focus_sum += focus
+        self._focus_count += 1
+        self._focus_min = min(self._focus_min, focus)
+        self._focus_max = max(self._focus_max, focus)
+        if self._boost_active:
+            self._boost_time += dt
 
     def _update_opponent(self, dt: float) -> None:
         """
@@ -235,7 +280,42 @@ class NeuroRunGame:
                 self.winner = "YOU WIN!"
             else:
                 self.winner = "CPU WINS"
+            self._finalise_race()
             self.state = _STATE_FINISHED
+
+    def _finalise_race(self) -> None:
+        """
+        Compute race statistics, store them and append a CSV log row.
+        """
+        race_time = max(1e-6, self._now() - self._race_start)
+        mean_focus = (
+            self._focus_sum / self._focus_count if self._focus_count else 0.0
+        )
+        boost_pct = self._boost_time / race_time * 100.0
+        self._last_stats = {
+            "time_s": race_time,
+            "mean_focus": mean_focus,
+            "min_focus": self._focus_min,
+            "max_focus": self._focus_max,
+            "boost_pct": boost_pct,
+        }
+
+        if not self._persistence:
+            return
+        low, high = self._anchors
+        storage.log_race({
+            "timestamp": datetime.now().isoformat(timespec="seconds"),
+            "nick": self._nick,
+            "winner": self.winner,
+            "time_s": round(race_time, 2),
+            "mean_focus": round(mean_focus, 4),
+            "min_focus": round(self._focus_min, 4),
+            "max_focus": round(self._focus_max, 4),
+            "boost_pct": round(boost_pct, 1),
+            "low_anchor": "" if low is None else round(low, 6),
+            "high_anchor": "" if high is None else round(high, 6),
+            "method": config.FOCUS_METHOD,
+        })
 
     # ------------------------------------------------------------------
     # Rendering
@@ -402,12 +482,63 @@ class NeuroRunGame:
             if event.type == pygame.QUIT:
                 self.running = False
             elif event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_ESCAPE:
+                if self.state == _STATE_NICK:
+                    self._handle_nick_key(event)
+                elif event.key == pygame.K_ESCAPE:
                     self.running = False
                 elif event.key == pygame.K_SPACE and self.state == _STATE_READY:
                     self._reset_race()
                 elif event.key == pygame.K_r and self.state == _STATE_FINISHED:
                     self.state = _STATE_READY
+
+    def _handle_nick_key(self, event) -> None:
+        """
+        Handle text entry on the nickname screen.
+
+        :param event: A PyGame KEYDOWN event.
+        """
+        if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+            if self._nick.strip():
+                self._enter_state(_STATE_CALIB_READY)
+        elif event.key == pygame.K_BACKSPACE:
+            self._nick = self._nick[:-1]
+        elif event.key == pygame.K_ESCAPE:
+            self.running = False
+        elif event.unicode and event.unicode.isprintable():
+            if len(self._nick) < _MAX_NICK_LEN and event.unicode != "\t":
+                self._nick += event.unicode
+
+    def _draw_nick(self) -> None:
+        """
+        Draw the nickname entry screen.
+        """
+        cursor = "_" if int(self._now() * 2) % 2 == 0 else " "
+        self._draw_center_text("Enter nickname", "Type your nick, then press ENTER")
+        box = self.font_big.render(self._nick + cursor, True, config.COLOR_FOCUS_BAR)
+        self.screen.blit(
+            box,
+            (config.WINDOW_WIDTH // 2 - box.get_width() // 2,
+             config.WINDOW_HEIGHT // 2 + 70),
+        )
+
+    def _draw_results(self) -> None:
+        """
+        Draw the post-race statistics beneath the winner banner.
+        """
+        stats = self._last_stats
+        if not stats:
+            return
+        lines = [
+            f"time: {stats['time_s']:5.1f} s",
+            f"mean focus: {stats['mean_focus'] * 100:4.0f}%",
+            f"range: {stats['min_focus'] * 100:3.0f}% - {stats['max_focus'] * 100:3.0f}%",
+            f"time in boost: {stats['boost_pct']:4.0f}%",
+        ]
+        cx = config.WINDOW_WIDTH // 2
+        y0 = config.WINDOW_HEIGHT // 2 + 60
+        for i, line in enumerate(lines):
+            surf = self.font.render(line, True, config.COLOR_HUD_TEXT)
+            self.screen.blit(surf, (cx - surf.get_width() // 2, y0 + i * 28))
 
     def _is_calibrating(self) -> bool:
         """
@@ -441,7 +572,9 @@ class NeuroRunGame:
             # --- Draw ---
             self.screen.blit(self._bg, (0, 0))
 
-            if self._is_calibrating():
+            if self.state == _STATE_NICK:
+                self._draw_nick()
+            elif self._is_calibrating():
                 self._draw_calibration(focus, quality)
             else:
                 self._draw_track()
@@ -454,6 +587,7 @@ class NeuroRunGame:
                     )
                 elif self.state == _STATE_FINISHED:
                     self._draw_center_text(self.winner, "Press R to race again.")
+                    self._draw_results()
 
             pygame.display.flip()
 
