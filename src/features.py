@@ -65,6 +65,9 @@ class FocusEngine:
         # Smoothed output state.
         self._smoothed: Optional[float] = None
 
+        # Last raw metric (before mapping) - used by calibration.
+        self.last_raw: Optional[float] = None
+
         # Last computed band powers (for debugging / HUD).
         self.last_band_powers: dict = {}
 
@@ -116,13 +119,16 @@ class FocusEngine:
 
         if self.method == "mlmodel" and self._model is not None:
             prediction = self._model.predict(avg_bands)
-            return float(np.asarray(prediction).ravel()[0])
+            raw = float(np.asarray(prediction).ravel()[0])
+        else:
+            # "ratio" method: Beta / (Alpha + Theta).
+            theta = self.last_band_powers["theta"]
+            alpha = self.last_band_powers["alpha"]
+            beta = self.last_band_powers["beta"]
+            raw = float(beta / (alpha + theta + 1e-6))
 
-        # "ratio" method: Beta / (Alpha + Theta).
-        theta = self.last_band_powers["theta"]
-        alpha = self.last_band_powers["alpha"]
-        beta = self.last_band_powers["beta"]
-        return float(beta / (alpha + theta + 1e-6))
+        self.last_raw = raw
+        return raw
 
     # ------------------------------------------------------------------
     # Calibration mapping + smoothing

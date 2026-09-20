@@ -1,30 +1,36 @@
 """
 NeuroRun game (PyGame).
 
-A minimalist 2D race: the player's runner accelerates with their EEG focus
-index while an adaptive "rubber-band" computer opponent keeps the race close.
-Graphics are intentionally simple (solid shapes + a pre-rendered gradient) so the
-loop stays comfortably at 60 FPS.
+A minimalist 2D race: the player's runner accelerates with their EEG focus index
+while an adaptive "rubber-band" computer opponent keeps the race close. The game
+also hosts the in-window personalised calibration (rest -> focus) so the whole
+experience lives in a single window. Graphics are intentionally simple (solid
+shapes + a pre-rendered gradient) so the loop stays comfortably at 60 FPS.
 
-The game is decoupled from EEG: it only needs two callables, ``focus_fn`` (returns
-the current focus in ``[0, 1]``) and ``quality_fn`` (returns 0..100 signal
-quality). This keeps acquisition and rendering cleanly separated.
+The game is decoupled from acquisition: it drives a *focus controller* exposing
+``poll()``, ``focus``, ``quality``, ``last_raw``, ``is_calibrated`` and
+``apply_calibration()`` (see :mod:`src.focus_controller`).
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import List
 
 import pygame
 
 import config
 
 # Game states.
+_STATE_CALIB_READY = "calib_ready"
+_STATE_CALIB_REST = "calib_rest"
+_STATE_CALIB_FOCUS = "calib_focus"
 _STATE_READY = "ready"
 _STATE_RACING = "racing"
 _STATE_FINISHED = "finished"
+
+_CALIB_READY_SECONDS = 5.0
 
 
 @dataclass
@@ -56,19 +62,14 @@ class Runner:
 
 class NeuroRunGame:
     """
-    Main game object: owns the PyGame window, the race state and rendering.
+    Main game object: owns the window, calibration, race state and rendering.
 
-    :param focus_fn: Callable returning the current focus index in [0, 1].
-    :param quality_fn: Callable returning signal quality in 0..100.
+    :param controller: Focus source (real or simulated).
+    :param skip_calibration: If True, jump straight to the race.
     """
 
-    def __init__(
-        self,
-        focus_fn: Callable[[], float],
-        quality_fn: Callable[[], int],
-    ) -> None:
-        self._focus_fn = focus_fn
-        self._quality_fn = quality_fn
+    def __init__(self, controller, skip_calibration: bool = False) -> None:
+        self.controller = controller
 
         pygame.init()
         flags = pygame.FULLSCREEN if config.FULLSCREEN else 0
@@ -82,8 +83,17 @@ class NeuroRunGame:
 
         self._bg = self._render_background()
         self.running = True
-        self.state = _STATE_READY
-        self.winner: str = ""
+
+        # Start in calibration unless we can skip it.
+        if skip_calibration or controller.is_calibrated:
+            self.state = _STATE_READY
+        else:
+            self.state = _STATE_CALIB_READY
+        self._phase_start = pygame.time.get_ticks() / 1000.0
+        self._calib_rest: List[float] = []
+        self._calib_focus: List[float] = []
+
+        self.winner = ""
 
         h = config.WINDOW_HEIGHT
         self.player = Runner("YOU", config.COLOR_PLAYER, lane_y=int(h * 0.55))
@@ -120,8 +130,49 @@ class NeuroRunGame:
             pygame.draw.line(surf, color, (0, y), (config.WINDOW_WIDTH, y))
         return surf
 
+    def _now(self) -> float:
+        """
+        Return the current time in seconds from PyGame's clock.
+
+        :return: Seconds since PyGame init.
+        """
+        return pygame.time.get_ticks() / 1000.0
+
     # ------------------------------------------------------------------
-    # Simulation
+    # Calibration
+    # ------------------------------------------------------------------
+    def _update_calibration(self) -> None:
+        """
+        Drive the calibration state machine and collect raw samples.
+        """
+        elapsed = self._now() - self._phase_start
+
+        if self.state == _STATE_CALIB_READY:
+            if elapsed >= _CALIB_READY_SECONDS:
+                self._enter_state(_STATE_CALIB_REST)
+        elif self.state == _STATE_CALIB_REST:
+            self._calib_rest.append(self.controller.last_raw)
+            if elapsed >= config.CALIBRATION_REST_SECONDS:
+                self._enter_state(_STATE_CALIB_FOCUS)
+        elif self.state == _STATE_CALIB_FOCUS:
+            self._calib_focus.append(self.controller.last_raw)
+            if elapsed >= config.CALIBRATION_FOCUS_SECONDS:
+                self.controller.apply_calibration(
+                    self._calib_rest, self._calib_focus
+                )
+                self._enter_state(_STATE_READY)
+
+    def _enter_state(self, state: str) -> None:
+        """
+        Transition to a new state and reset the phase timer.
+
+        :param state: Target state constant.
+        """
+        self.state = state
+        self._phase_start = self._now()
+
+    # ------------------------------------------------------------------
+    # Race simulation
     # ------------------------------------------------------------------
     def _reset_race(self) -> None:
         """
@@ -170,7 +221,6 @@ class NeuroRunGame:
         lead = self.player.distance - self.opponent.distance
         target = config.OPPONENT_BASE_SPEED + config.OPPONENT_ADAPT_STRENGTH * lead
         target = max(config.OPPONENT_SPEED_MIN, min(config.OPPONENT_SPEED_MAX, target))
-        # Smooth acceleration towards the target speed.
         self.opponent.speed += (target - self.opponent.speed) * min(1.0, dt * 3.0)
         self.opponent.advance(dt)
 
@@ -198,14 +248,11 @@ class NeuroRunGame:
         :param screen_x: Horizontal screen position in pixels.
         """
         y = runner.lane_y
-        # Body.
         pygame.draw.rect(
             self.screen, runner.color, (screen_x - 6, y - 34, 12, 30),
             border_radius=4,
         )
-        # Head.
         pygame.draw.circle(self.screen, runner.color, (screen_x, y - 44), 9)
-        # Legs (animated).
         swing = math.sin(runner.phase) * 12
         pygame.draw.line(self.screen, runner.color,
                          (screen_x, y - 6), (screen_x - swing, y + 14), 4)
@@ -220,11 +267,9 @@ class NeuroRunGame:
         w = config.WINDOW_WIDTH
         camera = max(self.player.distance, self.opponent.distance)
 
-        # Ground band.
         pygame.draw.rect(self.screen, config.COLOR_GROUND,
                          (0, int(h * 0.78), w, h - int(h * 0.78)))
 
-        # Parallax speed markers scrolling with the camera.
         spacing = 120
         offset = int((camera * self._px_per_m) % spacing)
         for i in range(-1, w // spacing + 2):
@@ -232,7 +277,6 @@ class NeuroRunGame:
             pygame.draw.line(self.screen, (60, 66, 96),
                              (x, int(h * 0.80)), (x + 40, int(h * 0.80)), 3)
 
-        # Runners: leader anchored right, trailing one behind (clamped).
         for runner in (self.player, self.opponent):
             screen_x = self._anchor_x - int((camera - runner.distance) * self._px_per_m)
             screen_x = max(50, screen_x)
@@ -251,18 +295,15 @@ class NeuroRunGame:
             marker_x = bar_x + int(frac * bar_w)
             pygame.draw.circle(self.screen, runner.color,
                                (marker_x, bar_y + bar_h // 2), 9)
-        # Finish flag.
         pygame.draw.rect(self.screen, (230, 230, 230),
                          (bar_x + bar_w - 3, bar_y - 6, 6, bar_h + 12))
 
-    def _draw_hud(self, focus: float, quality: int) -> None:
+    def _draw_focus_bar(self, focus: float) -> None:
         """
-        Draw the focus bar, signal quality and speeds.
+        Draw the focus bar with optional boost label.
 
         :param focus: Current focus index in [0, 1].
-        :param quality: Signal quality 0..100.
         """
-        # Focus bar (left).
         bx, by, bw, bh = 40, 70, 260, 22
         pygame.draw.rect(self.screen, (25, 28, 44), (bx, by, bw, bh),
                          border_radius=6)
@@ -274,12 +315,25 @@ class NeuroRunGame:
         self.screen.blit(self.font.render(label, True, config.COLOR_HUD_TEXT),
                          (bx + 6, by + bh + 4))
 
-        # Signal quality (right).
-        q_color = config.COLOR_QUALITY_GOOD if quality >= 50 else config.COLOR_QUALITY_BAD
-        q_text = self.font.render(f"signal {quality:3d}%", True, q_color)
-        self.screen.blit(q_text, (config.WINDOW_WIDTH - q_text.get_width() - 40, 70))
+    def _draw_quality(self, quality: int) -> None:
+        """
+        Draw the signal-quality readout (top-right).
 
-        # Distances.
+        :param quality: Signal quality 0..100.
+        """
+        color = config.COLOR_QUALITY_GOOD if quality >= 50 else config.COLOR_QUALITY_BAD
+        text = self.font.render(f"signal {quality:3d}%", True, color)
+        self.screen.blit(text, (config.WINDOW_WIDTH - text.get_width() - 40, 70))
+
+    def _draw_hud(self, focus: float, quality: int) -> None:
+        """
+        Draw the race HUD: focus bar, signal quality and distances.
+
+        :param focus: Current focus index in [0, 1].
+        :param quality: Signal quality 0..100.
+        """
+        self._draw_focus_bar(focus)
+        self._draw_quality(quality)
         dist_text = self.font.render(
             f"YOU {self.player.distance:5.0f}m   CPU {self.opponent.distance:5.0f}m"
             f"   /  {config.RACE_DISTANCE:.0f}m",
@@ -301,6 +355,42 @@ class NeuroRunGame:
         self.screen.blit(t, (cx - t.get_width() // 2, cy - 60))
         self.screen.blit(s, (cx - s.get_width() // 2, cy + 10))
 
+    def _draw_calibration(self, focus: float, quality: int) -> None:
+        """
+        Draw the calibration screen for the current phase.
+
+        :param focus: Current (display) focus index in [0, 1].
+        :param quality: Signal quality 0..100.
+        """
+        elapsed = self._now() - self._phase_start
+        if self.state == _STATE_CALIB_READY:
+            title, remaining, instr = (
+                "GET READY",
+                _CALIB_READY_SECONDS - elapsed,
+                "Calibration: sit comfortably and hold still.",
+            )
+        elif self.state == _STATE_CALIB_REST:
+            title, remaining, instr = (
+                "RELAX",
+                config.CALIBRATION_REST_SECONDS - elapsed,
+                "Close your eyes. Breathe calmly. Think of nothing.",
+            )
+        else:  # _STATE_CALIB_FOCUS
+            title, remaining, instr = (
+                "FOCUS",
+                config.CALIBRATION_FOCUS_SECONDS - elapsed,
+                "Eyes open. Count down from 1000 by 7 (1000, 993, 986...).",
+            )
+
+        self._draw_center_text(title, instr)
+        countdown = self.font_big.render(f"{max(0.0, remaining):3.0f}",
+                                         True, config.COLOR_FOCUS_BAR)
+        self.screen.blit(countdown,
+                         (config.WINDOW_WIDTH // 2 - countdown.get_width() // 2,
+                          config.WINDOW_HEIGHT // 2 + 60))
+        self._draw_focus_bar(focus)
+        self._draw_quality(quality)
+
     # ------------------------------------------------------------------
     # Main loop
     # ------------------------------------------------------------------
@@ -319,6 +409,16 @@ class NeuroRunGame:
                 elif event.key == pygame.K_r and self.state == _STATE_FINISHED:
                     self.state = _STATE_READY
 
+    def _is_calibrating(self) -> bool:
+        """
+        Return whether the game is in any calibration state.
+
+        :return: True during calibration phases.
+        """
+        return self.state in (
+            _STATE_CALIB_READY, _STATE_CALIB_REST, _STATE_CALIB_FOCUS,
+        )
+
     def run(self) -> None:
         """
         Run the game until the window is closed.
@@ -327,25 +427,33 @@ class NeuroRunGame:
             dt = self.clock.tick(config.TARGET_FPS) / 1000.0
             self._handle_events()
 
-            focus = max(0.0, min(1.0, self._focus_fn()))
-            quality = self._quality_fn()
+            self.controller.poll()
+            focus = max(0.0, min(1.0, self.controller.focus))
+            quality = self.controller.quality
 
-            if self.state == _STATE_RACING:
+            if self._is_calibrating():
+                self._update_calibration()
+            elif self.state == _STATE_RACING:
                 self._update_player(focus, dt)
                 self._update_opponent(dt)
                 self._check_finish()
 
             # --- Draw ---
             self.screen.blit(self._bg, (0, 0))
-            self._draw_track()
-            self._draw_progress_bar()
-            self._draw_hud(focus, quality)
 
-            if self.state == _STATE_READY:
-                self._draw_center_text("NeuroRun",
-                                       "Focus to run. Press SPACE to race the CPU.")
-            elif self.state == _STATE_FINISHED:
-                self._draw_center_text(self.winner, "Press R to race again.")
+            if self._is_calibrating():
+                self._draw_calibration(focus, quality)
+            else:
+                self._draw_track()
+                self._draw_progress_bar()
+                self._draw_hud(focus, quality)
+                if self.state == _STATE_READY:
+                    self._draw_center_text(
+                        "NeuroRun",
+                        "Focus to run. Press SPACE to race the CPU.",
+                    )
+                elif self.state == _STATE_FINISHED:
+                    self._draw_center_text(self.winner, "Press R to race again.")
 
             pygame.display.flip()
 
