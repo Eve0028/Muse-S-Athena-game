@@ -46,11 +46,12 @@ class FocusController:
         self.focus: float = 0.0
         self.quality: int = 0
         self.last_raw: float = 0.0
+        self.tilt: float = 0.0
         self._last_poll: float = 0.0
 
     def poll(self) -> None:
         """
-        Refresh focus/quality from the newest EEG window (rate-limited).
+        Refresh focus/quality/tilt from the newest sensor window (rate-limited).
         """
         now = time.time()
         if now - self._last_poll < self._update_interval:
@@ -65,6 +66,19 @@ class FocusController:
         if self._engine.last_raw is not None:
             self.last_raw = self._engine.last_raw
         self.quality = self._stream.get_overall_quality(window)
+        self.tilt = self._stream.get_tilt(
+            config.IMU_TILT_AXIS, config.IMU_TILT_GAIN,
+            config.IMU_TILT_INVERT, config.IMU_WINDOW_SECONDS,
+        )
+
+    def set_calibration(self, low: float, high: float) -> None:
+        """
+        Apply pre-computed calibration anchors (e.g. loaded for a saved user).
+
+        :param low: Raw metric mapped to focus 0.
+        :param high: Raw metric mapped to focus 1.
+        """
+        self._engine.set_calibration(low, high)
 
     @property
     def is_calibrated(self) -> bool:
@@ -110,15 +124,26 @@ class SimFocusController:
         self.focus: float = 0.5
         self.quality: int = 100
         self.last_raw: float = 0.5
+        self.tilt: float = 0.0
         self._start = time.time()
 
     def poll(self) -> None:
         """
-        Update the simulated focus with a smooth oscillation.
+        Update the simulated focus and tilt with smooth oscillations.
         """
         t = time.time() - self._start
         self.focus = 0.5 + 0.45 * math.sin(t * 0.6)
         self.last_raw = self.focus
+        self.tilt = math.sin(t * 0.8)
+
+    def set_calibration(self, low: float, high: float) -> None:
+        """
+        No-op calibration setter for the simulated controller.
+
+        :param low: Ignored.
+        :param high: Ignored.
+        """
+        # pylint: disable=unused-argument
 
     @property
     def is_calibrated(self) -> bool:

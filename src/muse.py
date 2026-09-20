@@ -17,6 +17,7 @@ from brainflow.board_shim import (
     BrainFlowInputParams,
     BoardIds,
     BrainFlowError,
+    BrainFlowPresets,
 )
 from brainflow.data_filter import DataFilter, FilterTypes, DetrendOperations
 
@@ -41,6 +42,22 @@ class MuseStream:
         self.board_id: int = BoardIds.MUSE_S_ATHENA_BOARD.value
         self.sample_rate: int = BoardShim.get_sampling_rate(self.board_id)
         self.eeg_channels: List[int] = BoardShim.get_eeg_channels(self.board_id)
+
+        # On the Muse the IMU (accelerometer/gyroscope) is streamed on a separate
+        # BrainFlow *auxiliary* preset (~52 Hz), NOT the default EEG preset, so it
+        # must be queried with that preset. The device preset (e.g. p21) already
+        # enables the IMU; no optics preset (p61) is needed for head tilt.
+        self._accel_preset: int = BrainFlowPresets.AUXILIARY_PRESET.value
+        try:
+            self.accel_channels: List[int] = BoardShim.get_accel_channels(
+                self.board_id, self._accel_preset
+            )
+            self.accel_sample_rate: int = BoardShim.get_sampling_rate(
+                self.board_id, self._accel_preset
+            )
+        except BrainFlowError:
+            self.accel_channels = []
+            self.accel_sample_rate = 0
 
         params = BrainFlowInputParams()
         if mac_address:
@@ -126,6 +143,46 @@ class MuseStream:
         if self._board is None:
             return 0
         return self._board.get_board_data_count()
+
+    def get_tilt(
+        self,
+        axis: int = 0,
+        gain: float = 2.5,
+        invert: bool = False,
+        seconds: float = 0.5,
+    ) -> float:
+        """
+        Estimate a normalised left/right head tilt from the accelerometer.
+
+        The recent accelerometer window is averaged and the requested axis is
+        expressed as a fraction of the gravity vector's magnitude (a direction
+        cosine in roughly ``[-1, 1]``), then scaled by ``gain`` and clipped. The
+        result is 0 when the head is level and approaches ±1 when tilted fully
+        to one side.
+
+        :param axis: Accelerometer channel index used for sideways tilt.
+        :param gain: Multiplier applied to the normalised component.
+        :param invert: If True, flip the left/right sign.
+        :param seconds: Averaging window length in seconds.
+        :return: Tilt value in [-1, 1] (0 if IMU data is unavailable).
+        """
+        if self._board is None or not self.accel_channels:
+            return 0.0
+        rate = self.accel_sample_rate or self.sample_rate
+        n_samples = max(1, int(seconds * rate))
+        # Accelerometer lives on the auxiliary preset buffer, not the default one.
+        data = self._board.get_current_board_data(n_samples, self._accel_preset)
+        if data.size == 0:
+            return 0.0
+        accel = data[self.accel_channels, :]
+        mean = np.mean(accel, axis=1)
+        if axis < 0 or axis >= mean.shape[0]:
+            axis = 0
+        norm = float(np.linalg.norm(mean)) + 1e-6
+        value = float(mean[axis]) / norm * gain
+        if invert:
+            value = -value
+        return float(np.clip(value, -1.0, 1.0))
 
     # ------------------------------------------------------------------
     # Signal quality

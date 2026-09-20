@@ -51,6 +51,18 @@ BANDPASS_HIGH = 45.0
 POWER_LINE_FREQ = 50.0
 
 # =====================================================================
+# IMU (head-tilt steering, used by the telekinesis option)
+# =====================================================================
+# Left/right tilt is derived from the accelerometer. Because the exact axis
+# orientation depends on how the band sits, these are tunable without code
+# changes: pick the axis that responds to sideways head tilt and adjust the
+# gain / invert until the orb moves the intended way.
+IMU_TILT_AXIS = 1        # accelerometer channel index for left/right tilt
+IMU_TILT_GAIN = 2.5      # scales the normalised accel component to [-1, 1]
+IMU_TILT_INVERT = False  # set True to flip the left/right direction
+IMU_WINDOW_SECONDS = 0.5  # accel averaging window (smooths jitter)
+
+# =====================================================================
 # FOCUS ENGINE
 # =====================================================================
 # Method used to derive the focus index (0..1):
@@ -103,6 +115,40 @@ OPPONENT_BASE_SPEED = 30.0
 OPPONENT_ADAPT_STRENGTH = 0.6   # 0 = ignores player, 1 = strongly rubber-bands
 OPPONENT_SPEED_MIN = 12.0
 OPPONENT_SPEED_MAX = 55.0
+
+# =====================================================================
+# TELEKINESIS GAME
+# =====================================================================
+# The per-round mechanics (hold time, ring size, IMU steering, moving target)
+# are defined by the difficulty levels in ``src/games/telekinesis.py`` (the
+# ``_LEVELS`` table). The values below are the shared, level-independent knobs.
+#
+# Ground line and how high the orb can rise, as fractions of window height.
+TK_GROUND_FRAC = 0.86          # ground line (orb rests here at focus 0)
+TK_LIFT_RANGE_FRAC = 0.66      # max rise above the ground (focus 1)
+
+# Ring vertical placement is randomised per round as a required focus level
+# (fraction of the personalised 0..1 range) so every attempt is different but
+# always reachable.
+TK_TARGET_FOCUS_MIN = 0.55
+TK_TARGET_FOCUS_MAX = 0.85
+
+# How quickly the orb follows the focus-driven target height (per second).
+TK_RESPONSE = 2.5
+
+# The hold timer decays at TK_HOLD_DECAY x realtime while the orb is outside
+# the ring (the required hold duration itself is per-level).
+TK_HOLD_DECAY = 0.5
+
+# Round time limit in seconds (0 disables it -> the round never fails on time).
+TK_TIME_LIMIT = 60.0
+
+# Orb horizontal speed (px/s) at full head tilt (IMU-steering levels).
+TK_TILT_SPEED = 340.0
+
+COLOR_TK_ORB = (150, 120, 255)
+COLOR_TK_AURA = (120, 90, 220)
+COLOR_TK_TARGET = (120, 220, 160)
 
 # =====================================================================
 # COLORS (R, G, B) - minimalist palette

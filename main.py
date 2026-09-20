@@ -1,9 +1,10 @@
 """
-NeuroRun - entry point.
+NeuroLab - entry point.
 
 1. Connect to the Muse S Athena (BrainFlow, native BLE).
 2. Launch the PyGame window, which runs the in-window two-stage calibration
-   (rest + focus) and then the focus-driven race against an adaptive opponent.
+   (rest + focus), then a game-selection menu hosting the focus-driven games
+   (race, telekinesis, ...).
 
 Flags:
     --sim       Run without a headband; focus is simulated (test graphics).
@@ -16,7 +17,7 @@ import sys
 import time
 
 import config
-from src.game import NeuroRunGame
+from src.app import NeuroApp
 
 
 def _run_with_muse(skip_calibration: bool) -> int:
@@ -54,7 +55,7 @@ def _run_with_muse(skip_calibration: bool) -> int:
     controller = FocusController(stream, engine)
 
     try:
-        NeuroRunGame(
+        NeuroApp(
             controller, skip_calibration=skip_calibration, persistence=True
         ).run()
     finally:
@@ -73,7 +74,7 @@ def _run_sim() -> int:
     from src.focus_controller import SimFocusController
 
     print("[SIM] Running with simulated focus (no EEG).")
-    NeuroRunGame(
+    NeuroApp(
         SimFocusController(), skip_calibration=True, persistence=False
     ).run()
     return 0

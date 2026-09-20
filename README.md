@@ -1,10 +1,15 @@
-# NeuroRun
+# NeuroLab
 
-**A focus-driven EEG runner game for the Muse S Athena.**
+**Focus-driven EEG mini-games for the Muse S Athena.**
 
-Concentrate to make your runner sprint down the track and beat an adaptive
-computer opponent in a real-time race. Built with **BrainFlow** (native BLE, no
-dongle) for EEG acquisition and **PyGame** for a lightweight 2D game.
+A small suite of biofeedback games sharing one calibration and a game-selection
+menu. Built with **BrainFlow** (native BLE, no dongle) for EEG acquisition and
+**PyGame** for lightweight 2D games. Games so far:
+
+- **NeuroRun (Race)** — concentrate to sprint down the track and beat an adaptive
+  computer opponent in a real-time race (sustained focus triggers a speed boost).
+- **Telekinesis** — levitate an orb purely with your focus and hold it inside a
+  target ring long enough to stabilise it (a "direct prefrontal navigation" mode).
 
 ---
 
@@ -20,9 +25,14 @@ Muse S Athena  ──BLE──►  BrainFlow acquisition (src/muse.py)
                      • personalised calibration + EMA smoothing
                               │
                               ▼
-                   Game loop (src/game.py, 60 FPS)
-                     • focus  → player runner speed
-                     • adaptive rubber-band CPU opponent
+                   App shell (src/app.py, 60 FPS)
+                     • nickname + two-stage calibration
+                     • game-selection menu → selected game
+                              │
+                              ▼
+                   Games (src/games/*, driven via BaseGame)
+                     • race:        focus → runner speed vs adaptive CPU
+                     • telekinesis: focus → orb height, hold in target ring
 ```
 
 - **Focus index (0..1):** by default from BrainFlow's pretrained *Mindfulness*
@@ -75,31 +85,84 @@ Extra flags for `main.py`:
 | `--sim`      | Run without a headband (simulated focus) to test graphics. |
 | `--no-calib` | Skip calibration and use the raw 0..1 metric.      |
 
-### In-game controls
+### Profiles & calibration
 
-| Key     | Action                    |
-|---------|---------------------------|
-| `SPACE` | Start the race            |
-| `R`     | Race again (after finish) |
-| `ESC`   | Quit                      |
+On startup (with a headband) you either pick a **saved profile** — which reuses
+its stored calibration and jumps straight to the menu — or create a new one:
+
+- Typing a **new name** runs the two-stage calibration and saves the profile.
+- Typing an **existing name** is detected: press `L` to load that profile's
+  calibration, or `O` to recalibrate (overwrite).
+- Nicknames are validated as a sanity check (1–16 characters; letters, digits,
+  spaces, `_` or `-` only) and all stored values are guarded against CSV/formula
+  injection.
+
+Only profiles calibrated with the current `FOCUS_METHOD` are offered, since the
+raw metric scale differs between methods.
+
+### Controls
+
+| Key          | Action                                                    |
+|--------------|-----------------------------------------------------------|
+| `UP` / `DOWN`| Navigate profiles / menu / options                        |
+| `ENTER`      | Confirm (select profile, start game, confirm options)     |
+| `SPACE`      | Toggle an option · begin a round (in-game ready screen)   |
+| `L` / `O`    | On an existing name: load calibration / overwrite         |
+| `R`          | Play again (after a round finishes)                       |
+| `ESC`        | Back one step · quit from the top screen                  |
+
+### Game options
+
+Some games show a pre-launch **options screen** (`LEFT`/`RIGHT` to change a
+value, `ENTER` to start). Telekinesis offers a **Difficulty** level that
+progressively layers mechanics on top of the up/down focus control:
+
+| Level        | Adds                                                   |
+|--------------|--------------------------------------------------------|
+| 1 - Novice   | Up/down only, big ring, short hold                     |
+| 2 - Steady   | Longer hold, smaller ring                              |
+| 3 - Steer    | + IMU head-tilt steering (aim left/right)              |
+| 4 - Drift    | + moving ring (vertical, no IMU needed)                |
+| 5 - Master   | IMU + moving ring together (bigger ring, gentler drift)|
+
+Higher levels ask for a longer hold but compensate with a larger ring and
+gentler motion so the full combination stays fair. The ring is randomised every
+round, so each attempt differs. Clear a level and press `ENTER` to progress
+straight into the next one (or `R` to retry). Levels live in the `_LEVELS` table
+in `src/games/telekinesis.py`; shared knobs are the `TK_*`/`IMU_*` settings in
+`config.py`.
 
 ---
 
 ## Project structure
 
 ```
-config.py                 Central configuration (connection, EEG, game, colors)
-main.py                   Entry point: connect → calibrate → EEG thread → game
+config.py                 Central configuration (connection, EEG, games, colors)
+main.py                   Entry point: connect → app shell (calibrate → menu → game)
 src/
   muse.py                 BrainFlow acquisition + signal-quality estimate
   features.py             Focus engine (Mindfulness ML metric / band ratio)
+  focus_controller.py     Bridges the Muse stream and focus engine for the loop
   calibration.py          Two-stage personalised calibration
-  game.py                 PyGame race (player + adaptive opponent)
+  app.py                  App shell: window, nickname, calibration, game menu
+  hud.py                  Shared render context + HUD drawing helpers
+  storage.py              Persistence (calibration JSON, per-game result CSVs)
+  games/
+    base.py               BaseGame interface driven by the app shell
+    race.py               Focus race (player + adaptive opponent)
+    telekinesis.py        Focus levitation (hold the orb in the target ring)
 tools/
   test_connection.py      Step 1: connection & raw EEG check
   test_features.py        Step 2: live focus index
+  calibrate_ui.py         Metric-separation diagnostic (Mindfulness vs ratio)
 ideas/                    Background research notes
 ```
+
+### Adding a game
+
+Subclass `BaseGame` in `src/games/`, implement `reset` / `handle_event` /
+`update` / `draw`, then append the class to `GAMES` in `src/games/__init__.py`.
+It automatically appears in the menu and reuses the shared calibration.
 
 ---
 
