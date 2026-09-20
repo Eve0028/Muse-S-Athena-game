@@ -1,143 +1,123 @@
 """
-Brain Art Application Configuration.
+NeuroRun - central configuration.
+
+Focus-driven EEG runner game for the Muse S Athena using BrainFlow + PyGame.
+All tunable parameters live here.
 """
 
-# === MUSE CONNECTION ===
-# Muse S MAC address (fill after running muselsl list)
-MUSE_ADDRESS = "00:55:DA:B9:FB:2C"  # e.g. "00:55:DA:B9:FB:2C"
+# =====================================================================
+# MUSE S ATHENA CONNECTION (BrainFlow, native BLE - no dongle)
+# =====================================================================
+# MAC address of the device. Leave empty ("") to let BrainFlow scan and
+# auto-connect to the first Muse it finds. Providing it speeds up connection.
+MUSE_MAC_ADDRESS = "00:55:DA:B9:FB:2C"
 
-# Muse device name (if using muselsl stream)
-MUSE_NAME = "Muse-S"  # or "MuseS-FB2C" (from muselsl list)
+# Optional device name (e.g. "MuseS-FB2C"). Used only if MAC is empty.
+MUSE_SERIAL_NUMBER = ""
 
-# Connection mode: 'lsl' (recommended) or 'bluetooth'
-CONNECTION_MODE = 'lsl'
+# Muse streaming preset (passed to BrainFlow as other_info).
+#   p21 -> 4 EEG channels + IMU, NO optics  (best battery life, EEG-only)
+#   p61 -> 4 EEG channels + IMU + optics
+#   p1041 -> default (8 EEG + optics), highest battery drain
+# We use p21: EEG-only, maximises battery life.
+MUSE_PRESET = "p21"
 
-# COM port for BLED112 USB dongle (if using)
-BLED112_PORT = "COM3"  # Change if your dongle is on different port
+# Send BrainFlow "L1" low-latency command after starting the stream.
+MUSE_LOW_LATENCY = True
 
-# === EEG PARAMETERS ===
-# Muse S sampling frequency
-SAMPLE_RATE = 256  # Hz
+# Connection timeout (seconds) before giving up.
+CONNECT_TIMEOUT = 15.0
 
-# Window size for analysis (in samples)
-WINDOW_SIZE = 64  # 0.25 seconds - faster FFT
+# =====================================================================
+# EEG SIGNAL PARAMETERS
+# =====================================================================
+SAMPLE_RATE = 256  # Hz (Muse S Athena EEG default preset)
 
-# Frequency bands
-BANDS = {
-    'delta': (1, 4),      # Deep sleep
-    'theta': (4, 8),      # Meditation, drowsiness
-    'alpha': (8, 13),     # Relaxation, eyes closed
-    'beta': (13, 30),     # Active attention, concentration
-    'gamma': (30, 44),    # Cognitive processing
-}
+# EEG channel labels (BrainFlow DEFAULT_PRESET order for the Athena board).
+EEG_CHANNEL_NAMES = ["TP9", "AF7", "AF8", "TP10"]
 
-# Channels for analysis (Muse S has: TP9, AF7, AF8, TP10)
-CHANNELS = ['TP9', 'AF7', 'AF8', 'TP10']
+# Analysis window length in seconds. 2 s gives ~0.5 Hz FFT resolution,
+# enough to separate theta/alpha/beta cleanly (the old 0.25 s window could not).
+WINDOW_SECONDS = 2.0
 
-# Power line noise filtering
-# 50Hz in Europe/Asia/Africa/Australia
-# 60Hz in USA/Canada/Japan/South Korea
-POWER_LINE_FREQ = 50  # Hz - change to 60 if you're in 60Hz region
+# How often the focus index is recomputed (seconds).
+UPDATE_INTERVAL = 0.1  # 10 Hz
 
-# Calibration time (seconds)
-CALIBRATION_TIME = 5  # Faster calibration for better UX
+# Band-pass filter range (Hz) applied before feature extraction.
+BANDPASS_LOW = 1.0
+BANDPASS_HIGH = 45.0
 
-# === VISUALIZATION ===
-# Window resolution
+# Power-line notch frequency. 50 Hz in EU/most of the world, 60 Hz in US/JP.
+POWER_LINE_FREQ = 50.0
+
+# =====================================================================
+# FOCUS ENGINE
+# =====================================================================
+# Method used to derive the focus index (0..1):
+#   "mlmodel" -> BrainFlow pretrained Mindfulness metric (recommended)
+#   "ratio"   -> classic Beta / (Alpha + Theta) band ratio
+FOCUS_METHOD = "mlmodel"
+
+# Exponential moving average smoothing factor (0..1).
+# Lower = smoother/slower, higher = snappier/noisier.
+FOCUS_EMA_ALPHA = 0.2
+
+# =====================================================================
+# CALIBRATION (two-stage: REST then FOCUS)
+# =====================================================================
+CALIBRATION_REST_SECONDS = 20.0   # eyes closed / relaxed
+CALIBRATION_FOCUS_SECONDS = 20.0  # active concentration (e.g. mental math)
+
+# Percentiles used to map the raw metric onto the personalised 0..1 range.
+# The rest stage defines the low anchor, the focus stage the high anchor.
+CALIBRATION_LOW_PERCENTILE = 20.0
+CALIBRATION_HIGH_PERCENTILE = 80.0
+
+# Minimum signal quality (0..100) required per channel to trust calibration.
+MIN_CALIBRATION_QUALITY = 50
+
+# =====================================================================
+# GAME
+# =====================================================================
 WINDOW_WIDTH = 1280
 WINDOW_HEIGHT = 720
-
-# Fullscreen?
+TARGET_FPS = 60
 FULLSCREEN = False
 
-# FPS
-TARGET_FPS = 30
+# Race length in "metres" (arbitrary distance units) to reach the finish.
+RACE_DISTANCE = 1000.0
 
-# How often to update EEG data (ms)
-UPDATE_INTERVAL = 500  # 2 Hz - less frequent = faster (EEG processing is slow)
+# Player speed mapping: focus index 0..1 -> speed in metres/second.
+PLAYER_SPEED_MIN = 0.0    # focus 0 -> standing still
+PLAYER_SPEED_MAX = 60.0   # focus 1 -> full sprint
 
-# === VISUAL PARAMETERS ===
-# Visualization modes
-MODES = {
-    'alpha': 'Relaxation',
-    'beta': 'Attention',
-    'mixed': 'Mixed'
-}
+# Sustained-focus boost: if focus stays above threshold for BOOST_TIME
+# seconds, apply a speed multiplier (rewards a stable flow state).
+BOOST_FOCUS_THRESHOLD = 0.75
+BOOST_TIME = 3.0
+BOOST_MULTIPLIER = 1.5
 
-# Color palettes
-COLOR_PALETTES = {
-    'alpha': [  # Warm, calm colors
-        (138, 43, 226),   # Violet
-        (75, 0, 130),     # Indigo
-        (0, 0, 255),      # Blue
-        (0, 128, 128),    # Teal
-    ],
-    'beta': [  # Dynamic, energetic colors
-        (255, 0, 0),      # Red
-        (255, 165, 0),    # Orange
-        (255, 255, 0),    # Yellow
-        (0, 255, 0),      # Green
-    ],
-    'mixed': [  # Combination
-        (255, 0, 255),    # Magenta
-        (0, 255, 255),    # Cyan
-        (255, 255, 255),  # White
-        (255, 192, 203),  # Pink
-    ]
-}
+# --- Adaptive "rubber-band" opponent ---
+# Base opponent speed (m/s) and how strongly it adapts to the player's lead.
+OPPONENT_BASE_SPEED = 30.0
+OPPONENT_ADAPT_STRENGTH = 0.6   # 0 = ignores player, 1 = strongly rubber-bands
+OPPONENT_SPEED_MIN = 12.0
+OPPONENT_SPEED_MAX = 55.0
 
-# Particle parameters
-PARTICLE_LIFETIME = 2.0  # seconds - longer life = more on screen
-PARTICLE_SIZE_MIN = 8
-PARTICLE_SIZE_MAX = 40  # Larger for better effect
-PARTICLE_SPEED_MIN = 30
-PARTICLE_SPEED_MAX = 100
-MAX_PARTICLES = 150  # Increased for 12-core CPU (was 80)
+# =====================================================================
+# COLORS (R, G, B) - minimalist palette
+# =====================================================================
+COLOR_BG_TOP = (18, 22, 40)
+COLOR_BG_BOTTOM = (40, 48, 78)
+COLOR_GROUND = (30, 34, 52)
+COLOR_PLAYER = (80, 220, 160)
+COLOR_OPPONENT = (235, 110, 110)
+COLOR_HUD_TEXT = (235, 238, 245)
+COLOR_FOCUS_BAR = (90, 200, 255)
+COLOR_QUALITY_GOOD = (90, 220, 120)
+COLOR_QUALITY_BAD = (230, 90, 90)
 
-# === PERFORMANCE OPTIMIZATION ===
-PERFORMANCE_MODE = "auto"  # "high" (60fps target), "balanced" (30fps), "low" (15fps), "auto"
-                           # "auto" will adapt to actual FPS
-
-# === ADVANCED OPTIMIZATION ===
-# Threading and multicore
-USE_THREADING = True  # Use separate threads for EEG computations
-USE_PROCESS_POOL = True  # Use process pool for heavy computations (FFT)
-MAX_THREADS = None  # Maximum worker threads (None = auto-detect CPU cores)
-                    # Auto-detect will find 12 cores on your system!
-
-# EEG Visualizer in separate process
-EEG_VISUALIZER_SEPARATE_PROCESS = True  # Run EEG monitor in separate process (recommended!)
-
-# GPU Acceleration
-USE_GPU_ACCELERATION = True  # Try to use GPU for rendering
-PYGAME_USE_OPENGL = False  # Use OpenGL for pygame (experimental, may be unstable)
-                            # If False, will use standard hardware-accelerated rendering
-
-# Optimization cache
-ENABLE_PARTICLE_CACHE = True  # Cache pre-rendered particles (large FPS increase)
-ENABLE_FFT_CACHE = False  # Cache FFT results (may increase RAM usage)
-
-# === PATHS ===
-SCREENSHOTS_DIR = "screenshots"
-
-# === DEBUG ===
+# =====================================================================
+# DEBUG
+# =====================================================================
 DEBUG = True
-SHOW_FPS = True
-SHOW_SIGNAL_QUALITY = True
-SHOW_EEG_MONITOR = False  # Automatically open EEG monitor window (True/False)
-EEG_MONITOR_SHOW_RAW_TRACES = False  # Show raw EEG signals in monitor (True/False)
-                                      # If False, monitor will show only scalp maps (topomaps)
-                                      # Use "OpenMuse view" to preview raw signals
-DEBUG_MOTION = False  # Show detailed motion data (ACC/GYRO values)
-
-# === MOTION FEATURES (ACC/GYRO) ===
-# Interactive effects based on head movement (accelerometer and gyroscope)
-ENABLE_MOTION = True  # Enable motion features (requires preset p20 or higher)
-
-# Motion effects
-MOTION_GESTURE_CONTROL = True    # Gestures: nod (change mode), shake (clear)
-MOTION_TILT_EFFECTS = True       # Head tilt changes visual effects
-MOTION_INTENSITY_SCALING = False  # Motion intensity affects particle count
-
-# Sensitivity thresholds (default values in motion_processor.py)
-# You can change them here if you want more/less sensitive detection

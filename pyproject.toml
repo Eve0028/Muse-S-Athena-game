@@ -3,28 +3,21 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "brain-art"
-version = "1.0.0"
-description = "Brain Art - Interactive EEG Visualization with Muse S"
+name = "neurorun"
+version = "0.1.0"
+description = "NeuroRun - a focus-driven EEG runner game for the Muse S Athena (BrainFlow + PyGame)"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "brainflow>=5.22.0",
     "numpy",
-    "scipy",
-    "pygame",
-    "matplotlib",
-    "mne",
-    "mne-lsl",
-    "PyQt5",
-    "python-osc",
-    "OpenMuse @ git+https://github.com/DominiqueMakowski/OpenMuse.git",
+    "pygame-ce",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest",
+    "flake8",
     "pylint",
-    "mypy",
 ]
 
 [tool.setuptools]
@@ -33,8 +26,7 @@ py-modules = ["config"]
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["src*", "utils*"]
+include = ["src*"]
 
 [tool.setuptools.package-data]
 "*" = ["*.py", "*.md"]
-
