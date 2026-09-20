@@ -81,7 +81,8 @@ def _run_with_muse(skip_calibration: bool) -> int:
         """Background loop: pull EEG windows and update the shared focus."""
         while shared.running:
             window = stream.get_eeg_window(config.WINDOW_SECONDS)
-            engine.update(window)
+            good = stream.get_good_channels(window, config.MIN_CALIBRATION_QUALITY)
+            engine.update(window, good)
             shared.focus = engine.focus
             shared.quality = stream.get_overall_quality(window)
             time.sleep(config.UPDATE_INTERVAL)

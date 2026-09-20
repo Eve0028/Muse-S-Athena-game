@@ -82,7 +82,10 @@ class Calibrator:
         while time.time() - start < duration:
             window = self.muse.get_eeg_window(config.WINDOW_SECONDS)
             if window is not None:
-                raw = self.engine.compute_raw(window)
+                good = self.muse.get_good_channels(
+                    window, config.MIN_CALIBRATION_QUALITY
+                )
+                raw = self.engine.compute_raw(window, good)
                 if raw is not None:
                     raws.append(raw)
                     if on_progress is not None:

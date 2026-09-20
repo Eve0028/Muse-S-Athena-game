@@ -179,6 +179,24 @@ class MuseStream:
             return int(100 - (std - 60.0) / 90.0 * 60.0)  # 100 -> 40
         return 20                         # very large -> poor contact / motion
 
+    def get_good_channels(
+        self,
+        window: Optional[np.ndarray] = None,
+        min_quality: int = 50,
+    ) -> List[int]:
+        """
+        Return indices of EEG channels whose quality meets a threshold.
+
+        Indices are 0-based into the window's channel dimension, ready to pass
+        to :meth:`src.features.FocusEngine.compute_raw`.
+
+        :param window: Optional pre-fetched EEG window [channels, samples].
+        :param min_quality: Minimum per-channel quality score to keep.
+        :return: List of good channel indices (empty if none qualify).
+        """
+        quality = self.get_signal_quality(window)
+        return [i for i, q in enumerate(quality) if q >= min_quality]
+
     def get_overall_quality(self, window: Optional[np.ndarray] = None) -> int:
         """
         Return the mean signal quality across channels (0..100).

@@ -81,21 +81,30 @@ class FocusEngine:
     # ------------------------------------------------------------------
     # Raw metric
     # ------------------------------------------------------------------
-    def compute_raw(self, window: np.ndarray) -> Optional[float]:
+    def compute_raw(
+        self,
+        window: np.ndarray,
+        channels: Optional[List[int]] = None,
+    ) -> Optional[float]:
         """
         Compute the raw (un-mapped) focus metric for one EEG window.
 
         :param window: EEG data of shape [n_channels, n_samples] in microvolts.
+        :param channels: Channel indices to use; ``None`` uses all channels.
+            Passing only good-quality channels makes the metric robust to a
+            poorly-contacting electrode.
         :return: Raw metric value, or None if the window is too short.
         """
         min_samples = int(0.5 * self.sample_rate)
         if window is None or window.shape[1] < min_samples:
             return None
 
+        use_channels = self.channels if not channels else channels
+
         # get_avg_band_powers filters in place, so work on a contiguous copy.
         data = np.ascontiguousarray(window, dtype=np.float64)
         avg_bands, _ = DataFilter.get_avg_band_powers(
-            data, self.channels, self.sample_rate, True
+            data, use_channels, self.sample_rate, True
         )
         self.last_band_powers = {
             "delta": float(avg_bands[0]),
@@ -144,14 +153,19 @@ class FocusEngine:
         norm = (raw - self._low_anchor) / (self._high_anchor - self._low_anchor)
         return float(np.clip(norm, 0.0, 1.0))
 
-    def update(self, window: np.ndarray) -> Optional[float]:
+    def update(
+        self,
+        window: np.ndarray,
+        channels: Optional[List[int]] = None,
+    ) -> Optional[float]:
         """
         Compute, map and EMA-smooth the focus index for a window.
 
         :param window: EEG data of shape [n_channels, n_samples].
+        :param channels: Channel indices to use; ``None`` uses all channels.
         :return: Smoothed focus index in [0, 1], or None if window too short.
         """
-        raw = self.compute_raw(window)
+        raw = self.compute_raw(window, channels)
         if raw is None:
             return self._smoothed
         mapped = self._map(raw)

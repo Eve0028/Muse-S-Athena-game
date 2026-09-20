@@ -65,7 +65,8 @@ def main() -> int:
               f"calibrated: {engine.is_calibrated}\n")
         while True:
             window = stream.get_eeg_window(config.WINDOW_SECONDS)
-            focus = engine.update(window)
+            good = stream.get_good_channels(window, config.MIN_CALIBRATION_QUALITY)
+            focus = engine.update(window, good)
             bands = engine.last_band_powers
             quality = stream.get_overall_quality(window)
             bar_len = int((focus or 0.0) * 30)
