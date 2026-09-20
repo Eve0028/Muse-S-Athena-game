@@ -1,0 +1,11 @@
+# NeuroRun - Dependencies
+# Python 3.13
+
+# Muse S Athena connection & EEG acquisition (native BLE, no dongle)
+brainflow>=5.22.0
+
+# Signal processing
+numpy
+
+# Game / graphics
+pygame-ce
